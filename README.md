@@ -1,9 +1,9 @@
 # dep-switch
 
-多个 Maven 项目存在依赖链（例如 prc 依赖 ods，ods 依赖 common）时，切换需求要逐个项目切分支、`mvn clean install`，最后才能启动服务。dep-switch 把这套流程变成一条命令：
+多个 Maven 项目存在依赖链（例如 prc 依赖 ods，ods 依赖 common）时，切换需求要逐个项目切分支、`mvn clean install`，最后才能启动服务。dep-switch 把这套流程变成一条命令（命令名是 `ds`）：
 
 ```
-dep-switch use 需求A
+ds use 需求A
 ```
 
 它会按依赖顺序切分支、构建上游项目，最后启动目标项目。
@@ -25,14 +25,14 @@ cd /d D:\tools\dep-switch
 mvn package
 ```
 
-生成 `target\dep-switch.jar`，同时会运行自带的测试。之后通过 `D:\tools\dep-switch\bin\dep-switch.cmd` 调用；把 `D:\tools\dep-switch\bin` 加进系统环境变量 PATH 后可以直接输入 `dep-switch`。
+生成 `target\dep-switch.jar`，同时会运行自带的测试。之后通过 `D:\tools\dep-switch\bin\ds.cmd` 调用；把 `D:\tools\dep-switch\bin` 加进系统环境变量 PATH 后可以直接输入 `ds`。
 
 ### Linux
 
 ```
 cd ~/code/dep-switch
 mvn package
-ln -s ~/code/dep-switch/bin/dep-switch ~/.local/bin/dep-switch
+ln -s ~/code/dep-switch/bin/ds ~/.local/bin/ds
 ```
 
 如果只想打包、不跑测试，用 `mvn package -DskipTests`。
@@ -42,21 +42,21 @@ ln -s ~/code/dep-switch/bin/dep-switch ~/.local/bin/dep-switch
 先登记项目和它们的依赖关系：
 
 ```
-dep-switch project set common --path D:\code\common --default-branch develop
-dep-switch project set ods --path D:\code\ods --default-branch develop --deps common
-dep-switch project set prc --path D:\code\prc --default-branch develop --deps ods
+ds project set common --path D:\code\common --default-branch develop
+ds project set ods --path D:\code\ods --default-branch develop --deps common
+ds project set prc --path D:\code\prc --default-branch develop --deps ods
 ```
 
 再登记需求，说明启动哪个项目、各项目用哪个分支：
 
 ```
-dep-switch req set 需求A --target prc --branch common=feature/a --branch ods=feature/a --branch prc=feature/a
+ds req set 需求A --target prc --branch common=feature/a --branch ods=feature/a --branch prc=feature/a
 ```
 
 需求里没写分支的项目会使用该项目的默认分支。然后一键切换：
 
 ```
-dep-switch use 需求A
+ds use 需求A
 ```
 
 ## 命令
@@ -158,7 +158,7 @@ dep-switch use 需求A
 - 文件编码必须是 UTF-8，带不带 BOM 都可以。
 - 不能有注释，最后一项后面不能有多余的逗号。
 - `deps` 和 `branches` 里的项目名必须在 `projects` 里存在。
-- 改完执行 `dep-switch list` 检查，格式有问题会提示出错的行号。
+- 改完执行 `ds list` 检查，格式有问题会提示出错的行号。
 
 同目录下的 `state.json` 记录每个项目上次成功构建的状态，不需要手改。删掉它等于下次全部重新构建。
 
