@@ -10,32 +10,36 @@ ds use 需求A
 
 ## 环境要求
 
-- JDK 8 或更高版本
-- Maven
+- Python 3.8 或更高版本
 - Git
+- 各项目自己的构建工具（例如 Maven）
 
-三者都需要在 PATH 里。工具本身没有第三方依赖，Windows（cmd）和 Linux 都能用。
+它们都需要在 PATH 里。工具本身是一个只用标准库的 Python 文件，不需要 `pip install`，Windows（cmd）和 Linux 都能用。
+
+> 这是 Python 实现，在 `python` 分支上；`main` 分支是功能相同的 Java 实现。两者的配置文件和构建记录格式相同，可以互相替换。
 
 ## 安装
 
 ### Windows（cmd）
 
-```
-cd /d D:\tools\dep-switch
-mvn package
-```
+不需要编译。把项目放到任意目录（例如 `D:\tools\dep-switch`），通过 `D:\tools\dep-switch\bin\ds.cmd` 调用；把 `D:\tools\dep-switch\bin` 加进系统环境变量 PATH 后可以直接输入 `ds`。
 
-生成 `target\dep-switch.jar`，同时会运行自带的测试。之后通过 `D:\tools\dep-switch\bin\ds.cmd` 调用；把 `D:\tools\dep-switch\bin` 加进系统环境变量 PATH 后可以直接输入 `ds`。
+`ds.cmd` 用 `python` 这个命令启动。如果工作机上只有 `py` 启动器，把 `bin\ds.cmd` 里的 `python` 改成 `py -3`。
 
 ### Linux
 
 ```
-cd ~/code/dep-switch
-mvn package
 ln -s ~/code/dep-switch/bin/ds ~/.local/bin/ds
 ```
 
-如果只想打包、不跑测试，用 `mvn package -DskipTests`。
+### 运行自带的测试
+
+```
+cd /d D:\tools\dep-switch
+python -m unittest discover -s tests
+```
+
+测试会在临时目录里建几个 git 仓库来验证切换流程，不会碰你的项目和配置。装了 pytest 的话也可以用 `python -m pytest`。
 
 ## 快速开始
 
@@ -106,7 +110,7 @@ ds use 需求A
    - 目标分支在本地和远程跟踪分支里都找不到
    - 项目目录不是 git 仓库
    - 项目既没有在需求里指定分支，也没有默认分支
-3. **逐个处理上游项目**：切到目标分支，然后构建。项目的当前提交、构建命令和上游都与上次成功构建时相同则跳过构建；上游重新构建后，下游也会重新构建。
+3. **逐个处理上游项目**：切到目标分支，然后构建。项目的当前提交、构建命令和上游都与上次成功构建时相同则跳过构建；上游有变化时，下游也会重新构建。
 4. **启动目标项目**：切到目标分支后执行启动命令，目标项目本身不执行构建命令。
 
 构建失败时立即中止，不会启动目标项目。
@@ -168,4 +172,4 @@ ds use 需求A
 - 项目已经在目标分支上且有未提交改动时不会中止，而是每次都重新构建该项目和它的下游。
 - 工具不会执行 `git pull` 或 `git fetch`，只切到本地已有的分支，或已经 fetch 下来的远程分支。
 - 默认构建命令带 `-DskipTests`，需要跑测试的项目用 `--build` 单独设置。
-- 在 Windows 上按 Ctrl+C 停止服务时，cmd 可能会询问“终止批处理操作吗 (Y/N)”，输入 Y 即可。
+- 按 Ctrl+C 时，工具会等正在运行的构建或服务自己退出后再结束；在 Windows 上 cmd 可能会询问“终止批处理操作吗 (Y/N)”，输入 Y 即可。
