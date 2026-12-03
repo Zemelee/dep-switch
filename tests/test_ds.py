@@ -78,14 +78,14 @@ class SwitcherTest(TempCase):
 
     def test_aborts_before_touching_anything_when_switch_needs_clean_tree(self):
         (self.dir("ods") / "file.txt").write_text("uncommitted", encoding="utf-8")
-        self.assertIn("ods: 有未提交改动", self.use_expecting_failure("A"))
+        self.assertIn("ods: uncommitted changes", self.use_expecting_failure("A"))
         self.assertEqual("main", self.branch("common"))
         self.assertEqual("main", self.branch("prc"))
         self.assertFalse(self.log.exists())
 
     def test_untracked_file_also_blocks_switch(self):
         (self.dir("common") / "new.txt").write_text("x", encoding="utf-8")
-        self.assertIn("common: 有未提交改动", self.use_expecting_failure("A"))
+        self.assertIn("common: uncommitted changes", self.use_expecting_failure("A"))
         self.assertEqual("main", self.branch("common"))
 
     def test_dirty_tree_on_same_branch_always_rebuilds_and_never_gets_recorded(self):
@@ -103,7 +103,7 @@ class SwitcherTest(TempCase):
 
     def test_aborts_when_branch_does_not_exist(self):
         self.req("bad", common="feature/a", ods="no-such-branch", prc="feature/a")
-        self.assertIn("ods: 找不到分支 no-such-branch", self.use_expecting_failure("bad"))
+        self.assertIn("ods: branch not found: no-such-branch", self.use_expecting_failure("bad"))
         self.assertEqual("main", self.branch("common"))
         self.assertFalse(self.log.exists())
 
@@ -117,7 +117,7 @@ class SwitcherTest(TempCase):
     def test_failed_build_stops_the_pipeline_and_is_retried_next_time(self):
         good_build = self.config.projects["ods"].build
         self.config.projects["ods"].build = "exit 3"
-        self.assertIn("ods: 构建失败（退出码 3）", self.use_expecting_failure("A"))
+        self.assertIn("ods: build failed (exit 3)", self.use_expecting_failure("A"))
         self.assertEqual(["build-common"], self.take_log())
 
         self.config.projects["ods"].build = good_build
@@ -177,9 +177,9 @@ class SwitcherTest(TempCase):
 
     def test_reports_cycles_and_unknown_projects(self):
         self.config.projects["common"].deps = ["prc"]
-        self.assertIn("循环依赖", self.use_expecting_failure("A"))
+        self.assertIn("dependency cycle: prc -> ods -> common -> prc", self.use_expecting_failure("A"))
         self.config.projects["common"].deps = ["ghost"]
-        self.assertIn("项目 ghost 没有配置", self.use_expecting_failure("A"))
+        self.assertIn("unknown project: ghost", self.use_expecting_failure("A"))
 
     def repo(self, name, *deps):
         path = self.root / name
@@ -313,8 +313,8 @@ class MainTest(TempCase):
         ds.config_file(self.home).write_text('{\n  "projects": {"common": {"path": "D:\\code"}}\n}', encoding="utf-8")
         self.assertEqual(1, self.run_ds("list"))
         self.assertIn("config.json", self.err.getvalue())
-        self.assertIn("第 2 行", self.err.getvalue())
-        self.assertIn("反斜杠", self.err.getvalue())
+        self.assertIn("line 2", self.err.getvalue())
+        self.assertIn("Windows paths", self.err.getvalue())
 
     def test_non_utf8_config_file_is_reported(self):
         self.home.mkdir()
@@ -326,7 +326,14 @@ class MainTest(TempCase):
         self.home.mkdir()
         ds.config_file(self.home).write_text('{"projects": {"common": {"path": "x", "deps": "ods"}}}', encoding="utf-8")
         self.assertEqual(1, self.run_ds("list"))
-        self.assertIn("deps 必须是数组", self.err.getvalue())
+        self.assertIn("deps must be an array", self.err.getvalue())
+
+    def test_output_is_plain_english(self):
+        self.run_ds("project", "set", "common", "--path", "common")
+        self.run_ds("req", "set", "A", "--target", "common")
+        for args in (["help"], ["list"], ["use", "A"], ["use", "nope"], ["frobnicate"], ["req", "set"]):
+            self.run_ds(*args)
+        self.assertTrue((self.out.getvalue() + self.err.getvalue()).isascii())
 
     def test_reads_config_and_state_written_by_the_java_version(self):
         self.home.mkdir()

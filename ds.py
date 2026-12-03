@@ -12,23 +12,22 @@ DEFAULT_RUN = "mvn spring-boot:run"
 WINDOWS = os.name == "nt"
 FLAGS = {"--no-run", "--force"}
 
-USAGE = """用法:
-  ds project set <项目> [--path 目录] [--deps 项目1,项目2] [--default-branch 分支]
-                       [--build "构建命令"] [--run "启动命令"]
-      新增或修改项目。只改写出现的选项；选项值传 "" 表示清空。
-      构建命令默认: {build}
-      启动命令默认: {run}
-  ds project rm <项目>
-  ds req set <需求> [--target 启动项目] [--branch 项目=分支]...
-      新增或修改需求。--branch 可以写多次；"项目=" 表示删除该项目的分支设置。
-      需求里没写分支的项目，使用该项目的默认分支。
-  ds req rm <需求>
+USAGE = """Usage:
+  ds project set <name> [--path DIR] [--deps A,B] [--default-branch BRANCH]
+                        [--build "CMD"] [--run "CMD"]
+      Add or update a project. Only the given options change; "" clears one.
+      Default build: {build}
+      Default run:   {run}
+  ds project rm <name>
+  ds req set <name> [--target PROJECT] [--branch PROJECT=BRANCH]...
+      Add or update a req. "PROJECT=" removes that branch.
+      Projects without a branch use their default branch.
+  ds req rm <name>
   ds list
-      查看全部项目和需求。
-  ds use <需求> [--target 启动项目] [--no-run] [--force]
-      按依赖顺序切分支、构建依赖，最后启动目标项目。
-      --no-run  只切分支和构建，不启动
-      --force   忽略“无变化则跳过”的判断，全部重新构建""".format(build=DEFAULT_BUILD, run=DEFAULT_RUN)
+  ds use <req> [--target PROJECT] [--no-run] [--force]
+      Switch branches, build dependencies, start the target.
+      --no-run  do not start the target
+      --force   rebuild everything""".format(build=DEFAULT_BUILD, run=DEFAULT_RUN)
 
 
 class Fail(Exception):
@@ -73,10 +72,10 @@ class Config:
                 m = as_object(raw)
                 path = as_string(m.get("path"))
                 if path is None:
-                    raise Fail(f"项目 {name} 缺少 path")
+                    raise Fail(f"project {name}: missing path")
                 deps = m.get("deps")
                 if deps is not None and not isinstance(deps, list):
-                    raise Fail(f"项目 {name} 的 deps 必须是数组")
+                    raise Fail(f"project {name}: deps must be an array")
                 config.projects[name] = Project(
                     path,
                     as_string(m.get("defaultBranch")),
@@ -89,7 +88,7 @@ class Config:
                 branches = {k: as_string(v) for k, v in as_object(m.get("branches")).items()}
                 config.reqs[name] = Req(as_string(m.get("target")), branches)
         except Fail as e:
-            raise Fail(f"配置文件 {file} 有问题: {e}")
+            raise Fail(f"{file}: {e}")
         return config
 
     def save(self, home):
@@ -125,9 +124,9 @@ class Config:
             return
         p = self.projects.get(name)
         if p is None:
-            raise Fail(f"项目 {name} 没有配置（用 project set 添加）")
+            raise Fail(f"unknown project: {name}")
         if name in path:
-            raise Fail("存在循环依赖: " + " -> ".join(path + [name]))
+            raise Fail("dependency cycle: " + " -> ".join(path + [name]))
         path.append(name)
         for dep in p.deps:
             self._visit(dep, path, done, out)
@@ -147,14 +146,14 @@ def read_json(file):
         # utf-8-sig 兼容记事本保存时加在开头的 BOM
         text = file.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
-        raise Fail("文件编码不是 UTF-8，请用 UTF-8 重新保存")
+        raise Fail("not UTF-8")
     except OSError as e:
-        raise Fail(f"读取失败: {e}")
+        raise Fail(f"cannot read: {e}")
     try:
         return as_object(json.loads(text))
     except json.JSONDecodeError as e:
-        hint = "（Windows 路径里的反斜杠要写成 \\\\，或者改用 /）" if "escape" in e.msg else ""
-        raise Fail(f"第 {e.lineno} 行: {e.msg}{hint}")
+        hint = " (write \\\\ or / in Windows paths)" if "escape" in e.msg else ""
+        raise Fail(f"line {e.lineno}: {e.msg}{hint}")
 
 
 def write_json(file, root):
@@ -165,20 +164,20 @@ def write_json(file, root):
         tmp.write_text(json.dumps(root, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(str(tmp), str(file))
     except OSError as e:
-        raise Fail(f"写入 {file} 失败: {e}")
+        raise Fail(f"cannot write {file}: {e}")
 
 
 def as_object(value):
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise Fail(f"这里应该是 {{...}} 对象，实际是: {value}")
+        raise Fail(f"expected an object, got: {value}")
     return value
 
 
 def as_string(value):
     if value is not None and not isinstance(value, str):
-        raise Fail(f"这里应该是字符串，实际是: {value}")
+        raise Fail(f"expected a string, got: {value}")
     return value
 
 
@@ -196,7 +195,7 @@ def run_shell(cwd, command):
         else:
             process = subprocess.Popen(["sh", "-c", command], cwd=str(cwd))
     except OSError as e:
-        raise Fail(f"无法执行命令: {command}（{e}）")
+        raise Fail(f"cannot run: {command} ({e})")
     interrupted = False
     while True:
         try:
@@ -221,7 +220,7 @@ def git(cwd, *args):
             stderr=subprocess.STDOUT,
         )
     except OSError as e:
-        raise Fail(f"无法执行 git（请确认 git 已安装并在 PATH 里）: {e}")
+        raise Fail(f"cannot run git (is it on PATH?): {e}")
     return result.returncode, result.stdout.decode("utf-8", "replace").strip()
 
 
@@ -246,7 +245,7 @@ def load_built(home, out):
     try:
         built = as_object(read_json(file).get("built"))
     except Fail:
-        say(out, f"提示: {file} 无法解析，已忽略，本次会全部重新构建")
+        say(out, f"warning: ignoring unreadable {file}, rebuilding everything")
         return {}
     return {name: value for name, value in built.items() if isinstance(value, str)}
 
@@ -258,28 +257,28 @@ def save_built(home, built):
 def use(config, home, out, req_name, target_override=None, run=True, force=False):
     req = config.reqs.get(req_name)
     if req is None:
-        raise Fail(f"没有这个需求: {req_name}（用 list 查看已配置的需求）")
+        raise Fail(f"unknown req: {req_name}")
     for name in req.branches:
         if name not in config.projects:
-            raise Fail(f"需求 {req_name} 给未配置的项目 {name} 指定了分支")
+            raise Fail(f"req {req_name}: unknown project {name}")
     target = target_override or req.target
     if target is None:
-        raise Fail(f"需求 {req_name} 没有设置启动项目，请用 --target 指定")
+        raise Fail(f"req {req_name}: no target, pass --target")
     order = config.order(target)
 
     wanted = {}
     current = {}
     dirty = set()
     problems = []
-    say(out, f"需求 {req_name}，启动项目 {target}")
+    say(out, f"req {req_name}, target {target}")
     for name in order:
         p = config.projects[name]
         if not os.path.isdir(p.path) or git(p.path, "rev-parse", "--git-dir")[0] != 0:
-            problems.append(f"{name}: {p.path} 不是 git 仓库")
+            problems.append(f"{name}: not a git repo: {p.path}")
             continue
         want = req.branches.get(name) or p.default_branch
         if want is None:
-            problems.append(f"{name}: 需求里没有指定分支，项目也没有设置默认分支")
+            problems.append(f"{name}: no branch in req and no default branch")
             continue
         cur = git(p.path, "rev-parse", "--abbrev-ref", "HEAD")[1]
         is_dirty = bool(git(p.path, "status", "--porcelain")[1])
@@ -288,15 +287,15 @@ def use(config, home, out, req_name, target_override=None, run=True, force=False
         if is_dirty:
             dirty.add(name)
         if cur == want:
-            say(out, f"  {name}: {want}" + ("（有未提交改动）" if is_dirty else ""))
+            say(out, f"  {name}: {want}" + (" (uncommitted changes)" if is_dirty else ""))
             continue
         say(out, f"  {name}: {cur} -> {want}")
         if is_dirty:
-            problems.append(f"{name}: 有未提交改动，不能从 {cur} 切到 {want}")
+            problems.append(f"{name}: uncommitted changes, cannot switch {cur} -> {want}")
         elif not branch_exists(p.path, want):
-            problems.append(f"{name}: 找不到分支 {want}（本地和远程都没有，可能需要先 git fetch）")
+            problems.append(f"{name}: branch not found: {want} (try git fetch)")
     if problems:
-        raise Fail("检查未通过，没有切换任何项目:" + "".join("\n  - " + problem for problem in problems))
+        raise Fail("aborted, nothing switched:" + "".join("\n  - " + problem for problem in problems))
 
     built = load_built(home, out)
     prints = {}
@@ -306,13 +305,13 @@ def use(config, home, out, req_name, target_override=None, run=True, force=False
         if current[name] != want:
             code, output = git(p.path, "checkout", want)
             if code != 0:
-                raise Fail(f"{name}: 切换到 {want} 失败，已中止\n{output}")
+                raise Fail(f"{name}: checkout {want} failed\n{output}")
         if name == target:
             continue
 
         prints[name] = None if name in dirty else fingerprint(p, prints)
         if not force and prints[name] is not None and prints[name] == built.get(name):
-            say(out, f"==> {name}: 自上次构建后没有变化，跳过构建")
+            say(out, f"==> {name}: up to date, skipped")
             continue
         say(out, f"==> {name}: {p.build_command}")
         # 先删掉旧记录，构建中途失败或被打断时下次一定会重新构建
@@ -320,14 +319,14 @@ def use(config, home, out, req_name, target_override=None, run=True, force=False
             save_built(home, built)
         code = run_shell(p.path, p.build_command)
         if code != 0:
-            raise Fail(f"{name}: 构建失败（退出码 {code}），已中止")
+            raise Fail(f"{name}: build failed (exit {code})")
         if prints[name] is not None:
             built[name] = prints[name]
             save_built(home, built)
 
     t = config.projects[target]
     if not run:
-        say(out, f"依赖已就绪，按 --no-run 的要求没有启动 {target}")
+        say(out, f"dependencies ready, {target} not started (--no-run)")
         return 0
     say(out, f"==> {target}: {t.run_command}")
     return run_shell(t.path, t.run_command)
@@ -346,7 +345,7 @@ class Args:
                 self.opts[arg] = []
             else:
                 if i + 1 >= len(argv):
-                    raise Fail(f"选项 {arg} 后面缺少值")
+                    raise Fail(f"option {arg} needs a value")
                 i += 1
                 self.opts.setdefault(arg, []).append(argv[i])
             i += 1
@@ -356,7 +355,7 @@ class Args:
 
     def need(self, index, what):
         if self.get(index) is None:
-            raise Fail(f"缺少{what}\n{USAGE}")
+            raise Fail(f"missing {what} (see: ds help)")
         return self.pos[index]
 
     def has(self, option):
@@ -372,7 +371,7 @@ class Args:
     def allow(self, *options):
         for option in self.opts:
             if option not in options:
-                raise Fail(f"这个命令不支持选项 {option}\n{USAGE}")
+                raise Fail(f"unknown option: {option} (see: ds help)")
 
 
 def blank_to_none(value):
@@ -381,20 +380,20 @@ def blank_to_none(value):
 
 def require_project(config, name):
     if name not in config.projects:
-        raise Fail(f"项目 {name} 没有配置，请先用 project set 添加")
+        raise Fail(f"unknown project: {name}")
 
 
 def project_set(config, a):
     a.allow("--path", "--deps", "--default-branch", "--build", "--run")
-    name = a.need(2, "项目名")
+    name = a.need(2, "project name")
     p = config.projects.get(name)
     if p is None:
         if blank_to_none(a.opt("--path")) is None:
-            raise Fail("新项目必须用 --path 指定目录")
+            raise Fail("new project needs --path")
         p = config.projects[name] = Project(None)
     if a.has("--path"):
         if blank_to_none(a.opt("--path")) is None:
-            raise Fail("--path 不能为空")
+            raise Fail("--path cannot be empty")
         p.path = os.path.abspath(a.opt("--path"))
     if a.has("--deps"):
         p.deps = [dep.strip() for dep in a.opt("--deps").split(",") if dep.strip()]
@@ -408,9 +407,9 @@ def project_set(config, a):
 
 def project_remove(config, a):
     a.allow()
-    name = a.need(2, "项目名")
+    name = a.need(2, "project name")
     if config.projects.pop(name, None) is None:
-        raise Fail(f"没有这个项目: {name}")
+        raise Fail(f"unknown project: {name}")
     for p in config.projects.values():
         p.deps = [dep for dep in p.deps if dep != name]
     for r in config.reqs.values():
@@ -421,7 +420,7 @@ def project_remove(config, a):
 
 def req_set(config, a):
     a.allow("--target", "--branch")
-    name = a.need(2, "需求名")
+    name = a.need(2, "req name")
     r = config.reqs.get(name) or Req()
     if a.has("--target"):
         r.target = blank_to_none(a.opt("--target"))
@@ -431,7 +430,7 @@ def req_set(config, a):
         project, eq, branch = pair.partition("=")
         project, branch = project.strip(), branch.strip()
         if not eq or not project:
-            raise Fail(f"--branch 的格式是 项目=分支，实际是: {pair}")
+            raise Fail(f"--branch expects PROJECT=BRANCH, got: {pair}")
         require_project(config, project)
         if branch:
             r.branches[project] = branch
@@ -442,28 +441,28 @@ def req_set(config, a):
 
 def req_remove(config, a):
     a.allow()
-    name = a.need(2, "需求名")
+    name = a.need(2, "req name")
     if config.reqs.pop(name, None) is None:
-        raise Fail(f"没有这个需求: {name}")
+        raise Fail(f"unknown req: {name}")
 
 
 def show_list(config, home, out):
-    say(out, f"配置文件: {config_file(home)}")
-    say(out, "项目:")
+    say(out, f"config: {config_file(home)}")
+    say(out, "projects:")
     if not config.projects:
-        say(out, "  （无）")
+        say(out, "  (none)")
     for name, p in config.projects.items():
         say(out, f"  {name}  {p.path}")
-        say(out, f"      默认分支: {p.default_branch or '（未设置）'}    依赖: {', '.join(p.deps) or '（无）'}")
+        say(out, f"      branch: {p.default_branch or '-'}  deps: {', '.join(p.deps) or '-'}")
         if p.build is not None:
-            say(out, f"      构建命令: {p.build}")
+            say(out, f"      build: {p.build}")
         if p.run is not None:
-            say(out, f"      启动命令: {p.run}")
-    say(out, "需求:")
+            say(out, f"      run: {p.run}")
+    say(out, "reqs:")
     if not config.reqs:
-        say(out, "  （无）")
+        say(out, "  (none)")
     for name, r in config.reqs.items():
-        say(out, f"  {name}  启动: {r.target or '（未设置）'}")
+        say(out, f"  {name}  target: {r.target or '-'}")
         for project, branch in sorted(r.branches.items()):
             say(out, f"      {project} = {branch}")
 
@@ -482,13 +481,13 @@ def dispatch(home, a, out):
         return 0
     if cmd == "use":
         a.allow("--target", "--no-run", "--force")
-        return use(config, home, out, a.need(1, "需求名"), a.opt("--target"), not a.has("--no-run"), a.has("--force"))
+        return use(config, home, out, a.need(1, "req name"), a.opt("--target"), not a.has("--no-run"), a.has("--force"))
     edits = {"project set": project_set, "project rm": project_remove, "req set": req_set, "req rm": req_remove}
     if cmd not in edits:
-        raise Fail("不认识的命令: " + " ".join(a.pos) + "\n" + USAGE)
+        raise Fail("unknown command: " + " ".join(a.pos) + " (see: ds help)")
     edits[cmd](config, a)
     config.save(home)
-    say(out, f"已保存到 {config_file(home)}")
+    say(out, f"saved {config_file(home)}")
     return 0
 
 
@@ -496,10 +495,10 @@ def run(home, argv, out, err):
     try:
         return dispatch(Path(home), Args(argv), out)
     except Fail as e:
-        say(err, f"错误: {e}")
+        say(err, f"error: {e}")
         return 1
     except KeyboardInterrupt:
-        say(err, "已中断")
+        say(err, "interrupted")
         return 130
 
 
