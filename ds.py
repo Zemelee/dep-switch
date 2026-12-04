@@ -9,7 +9,7 @@ from pathlib import Path
 DEFAULT_BUILD = "mvn clean install -DskipTests"
 DEFAULT_RUN = "mvn spring-boot:run"
 WINDOWS = os.name == "nt"
-FLAGS = {"--no-run"}
+FLAGS = {"--no-run", "--pull"}
 
 FIELDS = """Config fields:
   projects.<name>.path           git repo directory, write / or \\\\ in Windows paths
@@ -26,9 +26,11 @@ USAGE = """Usage:
       Created with an example if missing. Edit projects and reqs by hand.
   ds list
       Show all projects, reqs, and the config file path. Reports config errors.
-  ds use <req> [--target PROJECT] [--no-run]
+  ds use <req> [--target PROJECT] [--no-run] [--pull]
       Switch branches, build dependencies, start the target.
       --no-run  do not start the target
+      --pull    git pull --ff-only after each checkout, before building/running
+                requires clean working trees; no fetch/pull by default
 
 """ + FIELDS
 
@@ -265,7 +267,7 @@ def branch_exists(cwd, branch):
     return bool(git(cwd, "for-each-ref", "--format=%(refname)", "refs/remotes/*/" + branch)[1])
 
 
-def use(config, out, req_name, target_override=None, run=True):
+def use(config, out, req_name, target_override=None, run=True, pull=False):
     req = config.reqs.get(req_name)
     if req is None:
         raise Fail(f"unknown req: {req_name}")
@@ -296,6 +298,8 @@ def use(config, out, req_name, target_override=None, run=True):
         current[name] = cur
         if cur == want:
             say(out, f"  {name}: {want}" + (" (uncommitted changes)" if is_dirty else ""))
+            if pull and is_dirty:
+                problems.append(f"{name}: uncommitted changes, cannot pull {want}")
             continue
         say(out, f"  {name}: {cur} -> {want}")
         if is_dirty:
@@ -312,6 +316,13 @@ def use(config, out, req_name, target_override=None, run=True):
             code, output = git(p.path, "checkout", want)
             if code != 0:
                 raise Fail(f"{name}: checkout {want} failed\n{output}")
+        if pull:
+            say(out, f"==> {name}: git pull --ff-only")
+            code, output = git(p.path, "pull", "--ff-only")
+            if code != 0:
+                raise Fail(f"{name}: pull failed (exit {code})\n{output}")
+            if output:
+                say(out, output)
         if name == target:
             continue
         say(out, f"==> {name}: {p.build_command}")
@@ -414,8 +425,8 @@ def dispatch(home, a, out):
         show_list(config, home, out)
         return 0
     if cmd == "use":
-        a.allow("--target", "--no-run")
-        return use(config, out, a.need(1, "req name"), a.opt("--target"), not a.has("--no-run"))
+        a.allow("--target", "--no-run", "--pull")
+        return use(config, out, a.need(1, "req name"), a.opt("--target"), not a.has("--no-run"), pull=a.has("--pull"))
     raise Fail("unknown command: " + " ".join(a.pos) + " (see: ds help)")
 
 
