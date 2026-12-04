@@ -18,7 +18,8 @@
 |---|---|
 | `ds config` | 获取配置文件路径 |
 | `ds list` | 查看项目、需求与配置路径 |
-| `ds use <需求>` | 切分支、构建依赖、启动目标 |
+| `ds use <需求>` | 切分支、构建依赖（默认运行测试）、启动目标 |
+| `ds use <需求> --skip-tests` | 默认 Maven 构建追加 `-DskipTests`；自定义 `build` 不变 |
 | `ds use <需求> --pull` | 各项目切分支后拉取代码，再构建依赖、启动目标 |
 | `ds use <需求> --no-run` | 只切分支、构建依赖，不启动 |
 | `ds use <需求> --target <项目>` | 临时更换目标项目 |
@@ -88,7 +89,7 @@
 | `projects.<项目>.path` | Git 仓库路径，必填 |
 | `projects.<项目>.defaultBranch` | 需求未指定分支时使用的默认分支 |
 | `projects.<项目>.deps` | 直接依赖的项目，无依赖可省略 |
-| `projects.<项目>.build` | 默认 `mvn clean install -DskipTests`，可自定义 |
+| `projects.<项目>.build` | 默认 `mvn clean install`（运行测试），可自定义 |
 | `projects.<项目>.run` | 默认 `mvn spring-boot:run`，可自定义 |
 | `reqs.<需求>.target` | 要启动的项目 |
 | `reqs.<需求>.branches` | 每个项目独立指定分支，未写的使用默认分支 |

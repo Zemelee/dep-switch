@@ -6,10 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_BUILD = "mvn clean install -DskipTests"
+DEFAULT_BUILD = "mvn clean install"
 DEFAULT_RUN = "mvn spring-boot:run"
 WINDOWS = os.name == "nt"
-FLAGS = {"--no-run", "--pull"}
+FLAGS = {"--no-run", "--pull", "--skip-tests"}
 
 FIELDS = """Config fields:
   projects.<name>.path           git repo directory, write / or \\\\ in Windows paths
@@ -26,11 +26,12 @@ USAGE = """Usage:
       Created with an example if missing. Edit projects and reqs by hand.
   ds list
       Show all projects, reqs, and the config file path. Reports config errors.
-  ds use <req> [--target PROJECT] [--no-run] [--pull]
+  ds use <req> [--target PROJECT] [--no-run] [--pull] [--skip-tests]
       Switch branches, build dependencies, start the target.
-      --no-run  do not start the target
-      --pull    git pull --ff-only after each checkout, before building/running
-                requires clean working trees; no fetch/pull by default
+      --no-run      do not start the target
+      --pull        git pull --ff-only after each checkout, before building/running
+                    requires clean working trees; no fetch/pull by default
+      --skip-tests  add -DskipTests to default builds (custom builds unchanged)
 
 """ + FIELDS
 
@@ -267,7 +268,7 @@ def branch_exists(cwd, branch):
     return bool(git(cwd, "for-each-ref", "--format=%(refname)", "refs/remotes/*/" + branch)[1])
 
 
-def use(config, out, req_name, target_override=None, run=True, pull=False):
+def use(config, out, req_name, target_override=None, run=True, pull=False, skip_tests=False):
     req = config.reqs.get(req_name)
     if req is None:
         raise Fail(f"unknown req: {req_name}")
@@ -325,8 +326,11 @@ def use(config, out, req_name, target_override=None, run=True, pull=False):
                 say(out, output)
         if name == target:
             continue
-        say(out, f"==> {name}: {p.build_command}")
-        code = run_shell(p.path, p.build_command)
+        command = p.build_command
+        if skip_tests and not p.build:
+            command += " -DskipTests"
+        say(out, f"==> {name}: {command}")
+        code = run_shell(p.path, command)
         if code != 0:
             raise Fail(f"{name}: build failed (exit {code})")
 
@@ -425,8 +429,12 @@ def dispatch(home, a, out):
         show_list(config, home, out)
         return 0
     if cmd == "use":
-        a.allow("--target", "--no-run", "--pull")
-        return use(config, out, a.need(1, "req name"), a.opt("--target"), not a.has("--no-run"), pull=a.has("--pull"))
+        a.allow("--target", "--no-run", "--pull", "--skip-tests")
+        return use(
+            config, out, a.need(1, "req name"),
+            target_override=a.opt("--target"), run=not a.has("--no-run"),
+            pull=a.has("--pull"), skip_tests=a.has("--skip-tests"),
+        )
     raise Fail("unknown command: " + " ".join(a.pos) + " (see: ds help)")
 
 
