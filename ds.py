@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """按依赖顺序切分支、构建上游项目，最后启动目标项目。"""
-import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -10,24 +10,82 @@ from pathlib import Path
 DEFAULT_BUILD = "mvn clean install -DskipTests"
 DEFAULT_RUN = "mvn spring-boot:run"
 WINDOWS = os.name == "nt"
-FLAGS = {"--no-run", "--force"}
+FLAGS = {"--no-run"}
+
+FIELDS = """Config fields:
+  projects.<name>.path           git repo directory, write / or \\\\ in Windows paths
+  projects.<name>.defaultBranch  branch used when a req does not name one
+  projects.<name>.deps           projects this one depends on
+  projects.<name>.build          optional, default: {build}
+  projects.<name>.run            optional, default: {run}
+  reqs.<name>.target             project to start
+  reqs.<name>.branches           project -> branch for this req""".format(build=DEFAULT_BUILD, run=DEFAULT_RUN)
 
 USAGE = """Usage:
-  ds project set <name> [--path DIR] [--deps A,B] [--default-branch BRANCH]
-                        [--build "CMD"] [--run "CMD"]
-      Add or update a project. Only the given options change; "" clears one.
-      Default build: {build}
-      Default run:   {run}
-  ds project rm <name>
-  ds req set <name> [--target PROJECT] [--branch PROJECT=BRANCH]...
-      Add or update a req. "PROJECT=" removes that branch.
-      Projects without a branch use their default branch.
-  ds req rm <name>
+  ds edit
+      Open config.json in $VISUAL/$EDITOR (notepad on Windows), then validate it.
+      Created with an example if missing. Edit projects and reqs by hand.
   ds list
-  ds use <req> [--target PROJECT] [--no-run] [--force]
+      Show all projects, reqs, and the config file path.
+  ds use <req> [--target PROJECT] [--no-run]
       Switch branches, build dependencies, start the target.
       --no-run  do not start the target
-      --force   rebuild everything""".format(build=DEFAULT_BUILD, run=DEFAULT_RUN)
+
+""" + FIELDS
+
+EXAMPLE = """{
+    "projects": {
+        "ui": {
+            "path": "D:/code/ocp/ocp-clm-web-ui-app",
+            "defaultBranch": "master",
+            "deps": []
+        },
+        "common": {
+            "path": "D:/code/ocp/ocp-clm-wb-common-data-model",
+            "defaultBranch": "main",
+            "deps": []
+        },
+        "ods": {
+            "path": "D:/code/ocp-clm-ods-prc-api",
+            "defaultBranch": "master",
+            "deps": [
+                "common"
+            ]
+        },
+        "prc": {
+            "path": "D:/code/ocp-clm-web-prc-api",
+            "defaultBranch": "master",
+            "deps": [
+                "ods"
+            ]
+        },
+        "exp": {
+            "path": "D:/code/ocp-clm-web-exp-api",
+            "defaultBranch": "master",
+            "deps": [
+                "prc"
+            ]
+        }
+    },
+    "reqs": {
+        "40863": {
+            "target": "prc",
+            "branches": {
+                "common": "feature/sprint47-40863",
+                "ods": "feature/sprint47-40863",
+                "prc": "feature/sprint47-40863"
+            }
+        },
+        "OCP-34215": {
+            "target": "exp",
+            "branches": {
+                "common": "main",
+                "exp": "feature/sprint45-34215"
+            }
+        }
+    }
+}
+"""
 
 
 class Fail(Exception):
@@ -91,28 +149,6 @@ class Config:
             raise Fail(f"{file}: {e}")
         return config
 
-    def save(self, home):
-        projects = {}
-        for name, p in self.projects.items():
-            m = {"path": p.path}
-            if p.default_branch is not None:
-                m["defaultBranch"] = p.default_branch
-            if p.deps:
-                m["deps"] = p.deps
-            if p.build is not None:
-                m["build"] = p.build
-            if p.run is not None:
-                m["run"] = p.run
-            projects[name] = m
-        reqs = {}
-        for name, r in self.reqs.items():
-            m = {}
-            if r.target is not None:
-                m["target"] = r.target
-            m["branches"] = dict(sorted(r.branches.items()))
-            reqs[name] = m
-        write_json(config_file(home), {"projects": projects, "reqs": reqs})
-
     def order(self, target):
         """target 及其全部传递依赖，被依赖的排在前面，target 在最后。"""
         out = []
@@ -156,12 +192,12 @@ def read_json(file):
         raise Fail(f"line {e.lineno}: {e.msg}{hint}")
 
 
-def write_json(file, root):
+def write_file(file, text):
     try:
         file.parent.mkdir(parents=True, exist_ok=True)
         # 先写临时文件再替换，中途被 Ctrl+C 打断也不会留下半截文件
         tmp = file.with_name(file.name + ".tmp")
-        tmp.write_text(json.dumps(root, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         os.replace(str(tmp), str(file))
     except OSError as e:
         raise Fail(f"cannot write {file}: {e}")
@@ -230,31 +266,7 @@ def branch_exists(cwd, branch):
     return bool(git(cwd, "for-each-ref", "--format=%(refname)", "refs/remotes/*/" + branch)[1])
 
 
-def fingerprint(project, prints):
-    """构建产物由“自身提交 + 构建命令 + 各依赖的指纹”决定；任一依赖有未提交改动则返回 None，表示每次都要重新构建。"""
-    parts = [git(project.path, "rev-parse", "HEAD")[1], project.build_command]
-    for dep in project.deps:
-        if prints.get(dep) is None:
-            return None
-        parts.append(f"{dep}={prints[dep]}")
-    return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()
-
-
-def load_built(home, out):
-    file = Path(home) / "state.json"
-    try:
-        built = as_object(read_json(file).get("built"))
-    except Fail:
-        say(out, f"warning: ignoring unreadable {file}, rebuilding everything")
-        return {}
-    return {name: value for name, value in built.items() if isinstance(value, str)}
-
-
-def save_built(home, built):
-    write_json(Path(home) / "state.json", {"built": dict(sorted(built.items()))})
-
-
-def use(config, home, out, req_name, target_override=None, run=True, force=False):
+def use(config, out, req_name, target_override=None, run=True):
     req = config.reqs.get(req_name)
     if req is None:
         raise Fail(f"unknown req: {req_name}")
@@ -268,7 +280,6 @@ def use(config, home, out, req_name, target_override=None, run=True, force=False
 
     wanted = {}
     current = {}
-    dirty = set()
     problems = []
     say(out, f"req {req_name}, target {target}")
     for name in order:
@@ -284,8 +295,6 @@ def use(config, home, out, req_name, target_override=None, run=True, force=False
         is_dirty = bool(git(p.path, "status", "--porcelain")[1])
         wanted[name] = want
         current[name] = cur
-        if is_dirty:
-            dirty.add(name)
         if cur == want:
             say(out, f"  {name}: {want}" + (" (uncommitted changes)" if is_dirty else ""))
             continue
@@ -297,8 +306,6 @@ def use(config, home, out, req_name, target_override=None, run=True, force=False
     if problems:
         raise Fail("aborted, nothing switched:" + "".join("\n  - " + problem for problem in problems))
 
-    built = load_built(home, out)
-    prints = {}
     for name in order:
         p = config.projects[name]
         want = wanted[name]
@@ -308,21 +315,10 @@ def use(config, home, out, req_name, target_override=None, run=True, force=False
                 raise Fail(f"{name}: checkout {want} failed\n{output}")
         if name == target:
             continue
-
-        prints[name] = None if name in dirty else fingerprint(p, prints)
-        if not force and prints[name] is not None and prints[name] == built.get(name):
-            say(out, f"==> {name}: up to date, skipped")
-            continue
         say(out, f"==> {name}: {p.build_command}")
-        # 先删掉旧记录，构建中途失败或被打断时下次一定会重新构建
-        if built.pop(name, None) is not None:
-            save_built(home, built)
         code = run_shell(p.path, p.build_command)
         if code != 0:
             raise Fail(f"{name}: build failed (exit {code})")
-        if prints[name] is not None:
-            built[name] = prints[name]
-            save_built(home, built)
 
     t = config.projects[target]
     if not run:
@@ -374,78 +370,6 @@ class Args:
                 raise Fail(f"unknown option: {option} (see: ds help)")
 
 
-def blank_to_none(value):
-    return value.strip() if value and value.strip() else None
-
-
-def require_project(config, name):
-    if name not in config.projects:
-        raise Fail(f"unknown project: {name}")
-
-
-def project_set(config, a):
-    a.allow("--path", "--deps", "--default-branch", "--build", "--run")
-    name = a.need(2, "project name")
-    p = config.projects.get(name)
-    if p is None:
-        if blank_to_none(a.opt("--path")) is None:
-            raise Fail("new project needs --path")
-        p = config.projects[name] = Project(None)
-    if a.has("--path"):
-        if blank_to_none(a.opt("--path")) is None:
-            raise Fail("--path cannot be empty")
-        p.path = os.path.abspath(a.opt("--path"))
-    if a.has("--deps"):
-        p.deps = [dep.strip() for dep in a.opt("--deps").split(",") if dep.strip()]
-    if a.has("--default-branch"):
-        p.default_branch = blank_to_none(a.opt("--default-branch"))
-    if a.has("--build"):
-        p.build = blank_to_none(a.opt("--build"))
-    if a.has("--run"):
-        p.run = blank_to_none(a.opt("--run"))
-
-
-def project_remove(config, a):
-    a.allow()
-    name = a.need(2, "project name")
-    if config.projects.pop(name, None) is None:
-        raise Fail(f"unknown project: {name}")
-    for p in config.projects.values():
-        p.deps = [dep for dep in p.deps if dep != name]
-    for r in config.reqs.values():
-        r.branches.pop(name, None)
-        if r.target == name:
-            r.target = None
-
-
-def req_set(config, a):
-    a.allow("--target", "--branch")
-    name = a.need(2, "req name")
-    r = config.reqs.get(name) or Req()
-    if a.has("--target"):
-        r.target = blank_to_none(a.opt("--target"))
-        if r.target is not None:
-            require_project(config, r.target)
-    for pair in a.all("--branch"):
-        project, eq, branch = pair.partition("=")
-        project, branch = project.strip(), branch.strip()
-        if not eq or not project:
-            raise Fail(f"--branch expects PROJECT=BRANCH, got: {pair}")
-        require_project(config, project)
-        if branch:
-            r.branches[project] = branch
-        else:
-            r.branches.pop(project, None)
-    config.reqs[name] = r
-
-
-def req_remove(config, a):
-    a.allow()
-    name = a.need(2, "req name")
-    if config.reqs.pop(name, None) is None:
-        raise Fail(f"unknown req: {name}")
-
-
 def show_list(config, home, out):
     say(out, f"config: {config_file(home)}")
     say(out, "projects:")
@@ -467,28 +391,49 @@ def show_list(config, home, out):
             say(out, f"      {project} = {branch}")
 
 
+def run_editor(file):
+    """用 $VISUAL / $EDITOR 打开 file，未设置时用 notepad / vi。"""
+    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+    command = shlex.split(editor) if editor else (["notepad"] if WINDOWS else ["vi"])
+    command.append(str(file))
+    try:
+        return subprocess.run(command).returncode
+    except OSError as e:
+        raise Fail(f"cannot start editor {command[0]!r} (set EDITOR): {e}")
+
+
+def edit(home, out):
+    file = config_file(home)
+    if not file.exists():
+        write_file(file, EXAMPLE)
+        say(out, f"created {file} with an example, replace it with your own projects and reqs")
+        say(out, FIELDS)
+    say(out, f"editing {file}")
+    code = run_editor(file)
+    if code != 0:
+        raise Fail(f"editor exited with code {code}, config not validated")
+    Config.load(home)
+    say(out, f"config OK: {file}")
+    return 0
+
+
 def dispatch(home, a, out):
     cmd = a.get(0)
     if cmd is None or cmd == "help":
         say(out, USAGE)
         return 0
+    if cmd == "edit":
+        a.allow()
+        return edit(home, out)
     config = Config.load(home)
-    if cmd in ("project", "req"):
-        cmd = f"{cmd} {a.get(1)}"
     if cmd == "list":
         a.allow()
         show_list(config, home, out)
         return 0
     if cmd == "use":
-        a.allow("--target", "--no-run", "--force")
-        return use(config, home, out, a.need(1, "req name"), a.opt("--target"), not a.has("--no-run"), a.has("--force"))
-    edits = {"project set": project_set, "project rm": project_remove, "req set": req_set, "req rm": req_remove}
-    if cmd not in edits:
-        raise Fail("unknown command: " + " ".join(a.pos) + " (see: ds help)")
-    edits[cmd](config, a)
-    config.save(home)
-    say(out, f"saved {config_file(home)}")
-    return 0
+        a.allow("--target", "--no-run")
+        return use(config, out, a.need(1, "req name"), a.opt("--target"), not a.has("--no-run"))
+    raise Fail("unknown command: " + " ".join(a.pos) + " (see: ds help)")
 
 
 def run(home, argv, out, err):

@@ -32,7 +32,6 @@ class SwitcherTest(TempCase):
         self.repo("prc", "ods")
         self.req("A", common="feature/a", ods="feature/a", prc="feature/a")
         self.req("B", common="feature/b", ods="feature/a", prc="feature/a")
-        self.req("C", common="feature/a", ods="feature/b", prc="feature/a")
         self.req("onlyPrc", prc="feature/a")
 
     def test_builds_dependencies_in_order_then_runs_target(self):
@@ -41,33 +40,30 @@ class SwitcherTest(TempCase):
         for name in ("common", "ods", "prc"):
             self.assertEqual("feature/a", self.branch(name))
 
-    def test_skips_builds_when_nothing_changed(self):
+    def test_rebuilds_everything_every_time(self):
         self.use("A")
         self.take_log()
         self.use("A")
-        self.assertEqual(["run-prc"], self.take_log())
+        self.assertEqual(ALL, self.take_log())
 
-    def test_rebuilds_dependents_when_a_dependency_changes(self):
+    def test_switching_req_switches_branches_and_rebuilds(self):
         self.use("A")
         self.take_log()
         self.use("B")
         self.assertEqual(ALL, self.take_log())
         self.assertEqual("feature/b", self.branch("common"))
-        self.use("A")
-        self.assertEqual(ALL, self.take_log())
 
-    def test_rebuilds_only_from_the_changed_project_downwards(self):
+    def test_manual_branch_switch_is_corrected_and_rebuilt(self):
         self.use("A")
         self.take_log()
-        self.use("C")
-        self.assertEqual(["build-ods", "run-prc"], self.take_log())
-
-    def test_new_commit_on_same_branch_triggers_rebuild(self):
-        self.use("A")
-        self.take_log()
-        self.commit(self.dir("common"), "more work")
+        self.git(self.dir("common"), "checkout", "-q", "feature/b")
         self.use("A")
         self.assertEqual(ALL, self.take_log())
+        self.assertEqual("feature/a", self.branch("common"))
+
+    def test_keeps_no_state_between_runs(self):
+        self.use("A")
+        self.assertFalse(self.home.exists())
 
     def test_falls_back_to_default_branch(self):
         self.use("A")
@@ -88,18 +84,12 @@ class SwitcherTest(TempCase):
         self.assertIn("common: uncommitted changes", self.use_expecting_failure("A"))
         self.assertEqual("main", self.branch("common"))
 
-    def test_dirty_tree_on_same_branch_always_rebuilds_and_never_gets_recorded(self):
+    def test_dirty_tree_on_the_wanted_branch_does_not_abort(self):
         self.use("A")
         self.take_log()
         (self.dir("common") / "file.txt").write_text("uncommitted", encoding="utf-8")
-        for _ in range(2):
-            self.use("A")
-            self.assertEqual(ALL, self.take_log())
-        self.git(self.dir("common"), "checkout", "--", "file.txt")
-        self.use("A")
+        self.assertEqual(0, self.use("A"))
         self.assertEqual(ALL, self.take_log())
-        self.use("A")
-        self.assertEqual(["run-prc"], self.take_log())
 
     def test_aborts_when_branch_does_not_exist(self):
         self.req("bad", common="feature/a", ods="no-such-branch", prc="feature/a")
@@ -114,47 +104,20 @@ class SwitcherTest(TempCase):
         self.use("A")
         self.assertEqual("feature/a", self.branch("common"))
 
-    def test_failed_build_stops_the_pipeline_and_is_retried_next_time(self):
-        good_build = self.config.projects["ods"].build
+    def test_failed_build_stops_the_pipeline(self):
         self.config.projects["ods"].build = "exit 3"
         self.assertIn("ods: build failed (exit 3)", self.use_expecting_failure("A"))
         self.assertEqual(["build-common"], self.take_log())
 
-        self.config.projects["ods"].build = good_build
-        self.use("A")
-        self.assertEqual(["build-ods", "run-prc"], self.take_log())
-
-    def test_failed_rebuild_forgets_the_previous_successful_build(self):
-        self.use("A")
-        self.take_log()
-        good_build = self.config.projects["common"].build
-        self.config.projects["common"].build = "exit 1"
-        self.use_expecting_failure("A")
-        self.config.projects["common"].build = good_build
-        self.use("A")
-        # ods 的输入（common 的提交和构建命令）没有变，所以只需要重建 common
-        self.assertEqual(["build-common", "run-prc"], self.take_log())
-
     @unittest.skipIf(ds.WINDOWS, "Windows 上没法给自己发 Ctrl+C")
     def test_ctrl_c_waits_for_the_child_then_aborts(self):
-        good_build = self.config.projects["common"].build
-        self.config.projects["common"].build = "sleep 1; " + good_build
+        self.config.projects["common"].build = "sleep 1; " + self.config.projects["common"].build
         timer = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT))
         timer.start()
         self.addCleanup(timer.cancel)
         with self.assertRaises(KeyboardInterrupt):
             self.use("A")
         self.assertEqual(["build-common"], self.take_log())
-
-        self.config.projects["common"].build = good_build
-        self.use("A")
-        self.assertEqual(ALL, self.take_log())
-
-    def test_force_rebuilds_everything(self):
-        self.use("A")
-        self.take_log()
-        self.use("A", force=True)
-        self.assertEqual(ALL, self.take_log())
 
     def test_no_run_builds_but_does_not_start(self):
         self.assertEqual(0, self.use("A", run=False))
@@ -219,7 +182,7 @@ class SwitcherTest(TempCase):
         return ds.git(self.dir(name), "rev-parse", "--abbrev-ref", "HEAD")[1]
 
     def use(self, req, **options):
-        return ds.use(self.config, self.home, io.StringIO(), req, **options)
+        return ds.use(self.config, io.StringIO(), req, **options)
 
     def use_expecting_failure(self, req):
         with self.assertRaises(ds.Fail) as caught:
@@ -239,71 +202,126 @@ class MainTest(TempCase):
         super().setUp()
         self.out = io.StringIO()
         self.err = io.StringIO()
+        self.saved_env = {name: os.environ.get(name) for name in ("VISUAL", "EDITOR")}
+        self.addCleanup(self.restore_env)
+        os.environ.pop("VISUAL", None)
+        os.environ.pop("EDITOR", None)
 
-    def test_config_commands_round_trip_through_the_file(self):
-        self.assertEqual(0, self.run_ds("project", "set", "common", "--path", "D:\\code\\common", "--default-branch", "develop"))
-        self.assertEqual(0, self.run_ds("project", "set", "ods", "--path", "ods dir", "--deps", "common"))
-        self.assertEqual(0, self.run_ds("project", "set", "prc", "--path", "prc", "--deps", "ods, common",
-                                        "--run", 'mvn spring-boot:run -Dspring-boot.run.profiles="dev"'))
-        self.assertEqual(0, self.run_ds("req", "set", "需求A", "--target", "prc",
-                                        "--branch", "common=feature/a", "--branch", "ods=feature/a"))
+    def restore_env(self):
+        for name, value in self.saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
+    def fake_editor(self, text=None, exit_code=0):
+        script = self.root / "editor.py"
+        lines = ["import sys", "from pathlib import Path"]
+        if text is not None:
+            lines.append("Path(sys.argv[1]).write_text(%r, encoding='utf-8')" % text)
+        lines.append("sys.exit(%d)" % exit_code)
+        script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.environ["EDITOR"] = f'"{sys.executable}" "{script}"'
+
+    def write_config(self, text):
+        self.home.mkdir(parents=True, exist_ok=True)
+        ds.config_file(self.home).write_text(text, encoding="utf-8")
+
+    def test_reads_hand_written_config(self):
+        self.write_config(
+            '{\n'
+            '  "projects": {\n'
+            '    "common": {"path": "D:/code/common", "defaultBranch": "develop"},\n'
+            '    "ods": {"path": "D:/code/ods", "deps": ["common"]},\n'
+            '    "prc": {"path": "D:/code/prc", "deps": ["ods"],\n'
+            '            "run": "mvn spring-boot:run -Dspring-boot.run.profiles=dev"}\n'
+            '  },\n'
+            '  "reqs": {\n'
+            '    "需求A": {"target": "prc", "branches": {"common": "feature/a", "ods": "feature/a"}}\n'
+            '  }\n'
+            '}\n'
+        )
         c = ds.Config.load(self.home)
-        self.assertTrue(c.projects["common"].path.endswith("D:\\code\\common"))
         self.assertEqual("develop", c.projects["common"].default_branch)
-        self.assertEqual(["ods", "common"], c.projects["prc"].deps)
-        self.assertEqual('mvn spring-boot:run -Dspring-boot.run.profiles="dev"', c.projects["prc"].run_command)
+        self.assertEqual(["common"], c.projects["ods"].deps)
         self.assertEqual(ds.DEFAULT_BUILD, c.projects["ods"].build_command)
-        self.assertEqual("prc", c.reqs["需求A"].target)
-        self.assertEqual("feature/a", c.reqs["需求A"].branches["ods"])
+        self.assertEqual("mvn spring-boot:run -Dspring-boot.run.profiles=dev", c.projects["prc"].run_command)
+        self.assertEqual({"common": "feature/a", "ods": "feature/a"}, c.reqs["需求A"].branches)
         self.assertEqual(["common", "ods", "prc"], c.order("prc"))
 
         self.assertEqual(0, self.run_ds("list"))
-        self.assertIn("需求A", self.out.getvalue())
+        out = self.out.getvalue()
+        self.assertIn(str(ds.config_file(self.home)), out)
+        self.assertIn("需求A", out)
 
-    def test_set_only_changes_given_fields_and_empty_value_clears(self):
-        self.run_ds("project", "set", "common", "--path", "common", "--default-branch", "develop", "--build", "mvn install")
-        self.run_ds("project", "set", "ods", "--path", "ods", "--deps", "common")
-        self.run_ds("project", "set", "common", "--build", "")
-        self.run_ds("project", "set", "ods", "--deps", "")
-        self.run_ds("req", "set", "A", "--branch", "common=x", "--branch", "ods=y")
-        self.run_ds("req", "set", "A", "--branch", "common=")
-
-        c = ds.Config.load(self.home)
-        self.assertEqual("develop", c.projects["common"].default_branch)
-        self.assertIsNone(c.projects["common"].build)
-        self.assertEqual([], c.projects["ods"].deps)
-        self.assertEqual({"ods": "y"}, c.reqs["A"].branches)
-
-    def test_removing_project_cleans_references(self):
-        self.run_ds("project", "set", "common", "--path", "common")
-        self.run_ds("project", "set", "ods", "--path", "ods", "--deps", "common")
-        self.run_ds("req", "set", "A", "--target", "common", "--branch", "common=x")
-        self.assertEqual(0, self.run_ds("project", "rm", "common"))
-
-        c = ds.Config.load(self.home)
-        self.assertNotIn("common", c.projects)
-        self.assertEqual([], c.projects["ods"].deps)
-        self.assertIsNone(c.reqs["A"].target)
-        self.assertEqual({}, c.reqs["A"].branches)
-
-    def test_rejects_mistakes_instead_of_silently_ignoring_them(self):
-        self.run_ds("project", "set", "common", "--path", "common")
-        self.assertEqual(1, self.run_ds("project", "set", "ods"))
-        self.assertEqual(1, self.run_ds("req", "set", "A", "--branch", "comon=feature/a"))
-        self.assertEqual(1, self.run_ds("req", "set", "A", "--target", "nope"))
-        self.assertEqual(1, self.run_ds("req", "set", "A", "--branch", "feature/a"))
-        self.assertEqual(1, self.run_ds("project", "set", "common", "--branch", "x"))
-        self.assertEqual(1, self.run_ds("project", "set", "common", "--build"))
+    def test_rejects_unknown_commands_and_reqs(self):
+        self.write_config('{"projects": {}, "reqs": {}}')
         self.assertEqual(1, self.run_ds("use", "不存在的需求"))
+        self.assertEqual(1, self.run_ds("project", "set", "common", "--path", "common"))
+        self.assertEqual(1, self.run_ds("req", "set", "A", "--target", "common"))
         self.assertEqual(1, self.run_ds("frobnicate"))
         self.assertEqual(1, self.run_ds("project"))
+        self.assertIn("unknown command", self.err.getvalue())
+
+    def test_edit_creates_the_file_and_loads_what_the_editor_wrote(self):
+        self.fake_editor(
+            '{\n  "projects": {\n    "ods": {"path": "/x/ods", "defaultBranch": "develop"}\n  },\n'
+            '  "reqs": {\n    "需求A": {"target": "ods", "branches": {"ods": "feature/a"}}\n  }\n}\n'
+        )
+        self.assertEqual(0, self.run_ds("edit"))
+        file = ds.config_file(self.home)
+        self.assertIn(str(file), self.out.getvalue())
+        self.assertIn("config OK", self.out.getvalue())
         c = ds.Config.load(self.home)
-        self.assertNotIn("A", c.reqs)
-        self.assertEqual(["common"], list(c.projects))
+        self.assertEqual("develop", c.projects["ods"].default_branch)
+        self.assertEqual({"ods": "feature/a"}, c.reqs["需求A"].branches)
+
+    def test_edit_writes_a_usable_example_when_nothing_exists(self):
+        self.fake_editor()
+        self.assertEqual(0, self.run_ds("edit"))
+        self.assertEqual(ds.EXAMPLE, ds.config_file(self.home).read_text(encoding="utf-8"))
+        c = ds.Config.load(self.home)
+        self.assertEqual(["ui", "common", "ods", "prc", "exp"], list(c.projects))
+        for req in c.reqs.values():
+            self.assertTrue(set(req.branches) <= set(c.order(req.target)))
+        self.assertEqual(["common", "ods", "prc", "exp"], c.order(c.reqs["OCP-34215"].target))
+        out = self.out.getvalue()
+        self.assertIn("with an example", out)
+        self.assertIn("projects.<name>.path", out)
+        self.assertTrue(out.isascii())
+
+    def test_edit_does_not_overwrite_an_existing_file_with_the_example(self):
+        mine = '{"projects": {"mine": {"path": "/x/mine"}}, "reqs": {}}\n'
+        self.write_config(mine)
+        self.fake_editor()
+        self.assertEqual(0, self.run_ds("edit"))
+        self.assertEqual(mine, ds.config_file(self.home).read_text(encoding="utf-8"))
+        self.assertNotIn("with an example", self.out.getvalue())
+
+    def test_edit_opens_a_broken_file_instead_of_failing_first(self):
+        self.home.mkdir()
+        ds.config_file(self.home).write_text('{"projects": {"common": {}}}', encoding="utf-8")
+        self.fake_editor('{"projects": {"common": {"path": "/x/common"}}, "reqs": {}}\n')
+        self.assertEqual(0, self.run_ds("edit"))
+        self.assertEqual("/x/common", ds.Config.load(self.home).projects["common"].path)
+
+    def test_edit_reports_a_broken_file_left_by_the_editor(self):
+        self.fake_editor('{\n  "projects": {"common": {"path": "D:\\code"}}\n}\n')
+        self.assertEqual(1, self.run_ds("edit"))
+        self.assertIn("line 2", self.err.getvalue())
+        self.assertIn("Windows paths", self.err.getvalue())
+
+    def test_edit_keeps_the_file_when_the_editor_fails(self):
+        self.home.mkdir()
+        before = '{"projects": {}, "reqs": {}}\n'
+        ds.config_file(self.home).write_text(before, encoding="utf-8")
+        self.fake_editor(exit_code=3)
+        self.assertEqual(1, self.run_ds("edit"))
+        self.assertIn("editor exited with code 3", self.err.getvalue())
+        self.assertEqual(before, ds.config_file(self.home).read_text(encoding="utf-8"))
 
     def test_tolerates_hand_edited_file_with_bom(self):
-        self.run_ds("project", "set", "common", "--path", "common")
+        self.write_config('{"projects": {"common": {"path": "common"}}, "reqs": {}}\n')
         file = ds.config_file(self.home)
         file.write_bytes(b"\xef\xbb\xbf" + file.read_bytes())
         self.assertIn("common", ds.Config.load(self.home).projects)
@@ -329,13 +347,14 @@ class MainTest(TempCase):
         self.assertIn("deps must be an array", self.err.getvalue())
 
     def test_output_is_plain_english(self):
-        self.run_ds("project", "set", "common", "--path", "common")
-        self.run_ds("req", "set", "A", "--target", "common")
+        self.write_config(
+            '{"projects": {"common": {"path": "common"}}, "reqs": {"A": {"target": "common"}}}\n'
+        )
         for args in (["help"], ["list"], ["use", "A"], ["use", "nope"], ["frobnicate"], ["req", "set"]):
             self.run_ds(*args)
         self.assertTrue((self.out.getvalue() + self.err.getvalue()).isascii())
 
-    def test_reads_config_and_state_written_by_the_java_version(self):
+    def test_reads_config_written_by_the_java_version(self):
         self.home.mkdir()
         ds.config_file(self.home).write_text(
             '{\n  "projects": {\n    "ods": {\n      "path": "/x/ods",\n      "defaultBranch": "develop",\n'
@@ -344,12 +363,10 @@ class MainTest(TempCase):
             "      }\n    }\n  }\n}\n",
             encoding="utf-8",
         )
-        (self.home / "state.json").write_text('{\n  "built": {\n    "ods": "9c5be335"\n  }\n}\n', encoding="utf-8")
         c = ds.Config.load(self.home)
         self.assertEqual(["common"], c.projects["ods"].deps)
         self.assertEqual('echo "prc"', c.projects["ods"].run_command)
         self.assertEqual({"ods": "feature/a"}, c.reqs["需求A"].branches)
-        self.assertEqual({"ods": "9c5be335"}, ds.load_built(self.home, self.out))
 
     def run_ds(self, *args):
         return ds.run(self.home, list(args), self.out, self.err)
