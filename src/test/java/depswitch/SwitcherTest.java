@@ -100,7 +100,7 @@ public class SwitcherTest {
     public void abortsBeforeTouchingAnythingWhenSwitchNeedsCleanTree() throws Exception {
         Files.write(dir("ods").resolve("file.txt"), "uncommitted".getBytes(StandardCharsets.UTF_8));
         String message = useExpectingFailure("A");
-        assertTrue(message, message.contains("ods: 有未提交改动"));
+        assertTrue(message, message.contains("ods: uncommitted changes"));
         assertEquals("main", branch("common"));
         assertEquals("main", branch("prc"));
         assertFalse(Files.exists(log));
@@ -109,7 +109,7 @@ public class SwitcherTest {
     @Test
     public void untrackedFileAlsoBlocksSwitch() throws Exception {
         Files.write(dir("common").resolve("new.txt"), "x".getBytes(StandardCharsets.UTF_8));
-        assertTrue(useExpectingFailure("A").contains("common: 有未提交改动"));
+        assertTrue(useExpectingFailure("A").contains("common: uncommitted changes"));
         assertEquals("main", branch("common"));
     }
 
@@ -133,7 +133,7 @@ public class SwitcherTest {
     public void abortsWhenBranchDoesNotExist() throws Exception {
         req("bad", "common=feature/a", "ods=no-such-branch", "prc=feature/a");
         String message = useExpectingFailure("bad");
-        assertTrue(message, message.contains("ods: 找不到分支 no-such-branch"));
+        assertTrue(message, message.contains("ods: branch not found: no-such-branch"));
         assertEquals("main", branch("common"));
         assertFalse(Files.exists(log));
     }
@@ -152,7 +152,7 @@ public class SwitcherTest {
         String goodBuild = config.projects.get("ods").build;
         config.projects.get("ods").build = "exit 3";
         String message = useExpectingFailure("A");
-        assertTrue(message, message.contains("ods: 构建失败（退出码 3）"));
+        assertTrue(message, message.contains("ods: build failed (exit 3)"));
         assertEquals(Collections.singletonList("build-common"), takeLog());
 
         config.projects.get("ods").build = goodBuild;
@@ -198,9 +198,9 @@ public class SwitcherTest {
     @Test
     public void reportsCyclesAndUnknownProjects() throws Exception {
         config.projects.get("common").deps = Collections.singletonList("prc");
-        assertTrue(useExpectingFailure("A").contains("循环依赖"));
+        assertTrue(useExpectingFailure("A").contains("dependency cycle: prc -> ods -> common -> prc"));
         config.projects.get("common").deps = Collections.singletonList("ghost");
-        assertTrue(useExpectingFailure("A").contains("项目 ghost 没有配置"));
+        assertTrue(useExpectingFailure("A").contains("unknown project: ghost"));
     }
 
     private void repo(String name, String... deps) throws IOException {
@@ -263,7 +263,7 @@ public class SwitcherTest {
         } catch (Fail e) {
             return e.getMessage();
         }
-        fail("应该中止却执行成功了");
+        fail("expected a failure but use() succeeded");
         return null;
     }
 

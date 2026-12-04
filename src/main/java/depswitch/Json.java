@@ -18,7 +18,7 @@ final class Json {
         Json p = new Json(text);
         Object v = p.value();
         p.ws();
-        if (p.i < text.length()) throw p.error("末尾有多余内容");
+        if (p.i < text.length()) throw p.error("unexpected trailing content");
         return v;
     }
 
@@ -37,7 +37,7 @@ final class Json {
         if (s.startsWith("true", i)) { i += 4; return Boolean.TRUE; }
         if (s.startsWith("false", i)) { i += 5; return Boolean.FALSE; }
         if (s.startsWith("null", i)) { i += 4; return null; }
-        throw error("无法识别的值");
+        throw error("unexpected value");
     }
 
     private Map<String, Object> object() {
@@ -47,17 +47,17 @@ final class Json {
         if (peek() == '}') { i++; return m; }
         while (true) {
             ws();
-            if (peek() != '"') throw error("这里需要一个带引号的键");
+            if (peek() != '"') throw error("expected a quoted key");
             String key = string();
             ws();
-            if (peek() != ':') throw error("键后面需要 :");
+            if (peek() != ':') throw error("expected ':'");
             i++;
             m.put(key, value());
             ws();
             char c = peek();
             i++;
             if (c == '}') return m;
-            if (c != ',') throw error("这里需要 , 或 }");
+            if (c != ',') throw error("expected ',' or '}'");
         }
     }
 
@@ -72,7 +72,7 @@ final class Json {
             char c = peek();
             i++;
             if (c == ']') return list;
-            if (c != ',') throw error("这里需要 , 或 ]");
+            if (c != ',') throw error("expected ',' or ']'");
         }
     }
 
@@ -80,7 +80,7 @@ final class Json {
         StringBuilder sb = new StringBuilder();
         i++;
         while (true) {
-            if (i >= s.length()) throw error("字符串没有结束");
+            if (i >= s.length()) throw error("unterminated string");
             char c = s.charAt(i++);
             if (c == '"') return sb.toString();
             if (c != '\\') { sb.append(c); continue; }
@@ -97,12 +97,12 @@ final class Json {
                     try {
                         sb.append((char) Integer.parseInt(s.substring(i, Math.min(i + 4, s.length())), 16));
                     } catch (NumberFormatException ex) {
-                        throw error("\\u 转义不合法");
+                        throw error("invalid \\u escape");
                     }
                     i += 4;
                     break;
                 default:
-                    throw error("非法转义 \\" + e + "（Windows 路径里的反斜杠要写成 \\\\，或者改用 /）");
+                    throw error("invalid escape \\" + e + " (write \\\\ or / in Windows paths)");
             }
         }
     }
@@ -118,7 +118,7 @@ final class Json {
     private Fail error(String message) {
         int line = 1;
         for (int k = 0; k < Math.min(i, s.length()); k++) if (s.charAt(k) == '\n') line++;
-        return new Fail("第 " + line + " 行: " + message);
+        return new Fail("line " + line + ": " + message);
     }
 
     private static void write(StringBuilder sb, Object v, String indent) {

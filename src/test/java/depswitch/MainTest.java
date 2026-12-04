@@ -111,7 +111,17 @@ public class MainTest {
         Files.write(Config.file(home), "{\n  \"projects\": {\"common\": {\"path\": \"D:\\code\"}}\n}".getBytes(StandardCharsets.UTF_8));
         assertEquals(1, run("list"));
         String message = err.toString("UTF-8");
-        assertTrue(message, message.contains("config.json") && message.contains("第 2 行"));
+        assertTrue(message, message.contains("config.json") && message.contains("line 2") && message.contains("Windows paths"));
+    }
+
+    @Test
+    public void outputIsPlainEnglish() throws Exception {
+        run("project", "set", "common", "--path", "common");
+        run("req", "set", "A", "--target", "common");
+        String[][] commands = {{"help"}, {"list"}, {"use", "A"}, {"use", "nope"}, {"frobnicate"}, {"req", "set"}};
+        for (String[] command : commands) run(command);
+        String text = out.toString("UTF-8") + err.toString("UTF-8");
+        assertTrue(text, text.chars().allMatch(c -> c < 128));
     }
 
     private int run(String... args) throws Exception {

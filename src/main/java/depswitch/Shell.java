@@ -35,10 +35,10 @@ final class Shell {
         try {
             return pb.directory(dir.toFile()).inheritIO().start().waitFor();
         } catch (IOException e) {
-            throw new Fail("无法执行命令: " + command + "（" + e.getMessage() + "）");
+            throw new Fail("cannot run: " + command + " (" + e.getMessage() + ")");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new Fail("已中断");
+            throw new Fail("interrupted");
         }
     }
 
@@ -56,10 +56,10 @@ final class Shell {
             }
             return new Result(p.waitFor(), buf.toString("UTF-8").trim());
         } catch (IOException e) {
-            throw new Fail("无法执行 git（请确认 git 已安装并在 PATH 里）: " + e.getMessage());
+            throw new Fail("cannot run git (is it on PATH?): " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new Fail("已中断");
+            throw new Fail("interrupted");
         }
     }
 }

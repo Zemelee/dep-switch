@@ -29,29 +29,29 @@ final class Switcher {
 
     int use(String reqName, String targetOverride, boolean run, boolean force) {
         Config.Req req = config.reqs.get(reqName);
-        if (req == null) throw new Fail("没有这个需求: " + reqName + "（用 list 查看已配置的需求）");
+        if (req == null) throw new Fail("unknown req: " + reqName);
         for (String name : req.branches.keySet()) {
-            if (!config.projects.containsKey(name)) throw new Fail("需求 " + reqName + " 给未配置的项目 " + name + " 指定了分支");
+            if (!config.projects.containsKey(name)) throw new Fail("req " + reqName + ": unknown project " + name);
         }
         String target = targetOverride != null ? targetOverride : req.target;
-        if (target == null) throw new Fail("需求 " + reqName + " 没有设置启动项目，请用 --target 指定");
+        if (target == null) throw new Fail("req " + reqName + ": no target, pass --target");
         List<String> order = config.order(target);
 
         Map<String, String> wanted = new HashMap<>();
         Map<String, String> current = new HashMap<>();
         Set<String> dirty = new HashSet<>();
         List<String> problems = new ArrayList<>();
-        out.println("需求 " + reqName + "，启动项目 " + target);
+        out.println("req " + reqName + ", target " + target);
         for (String name : order) {
             Config.Project p = config.projects.get(name);
             Path dir = Paths.get(p.path);
             if (!Files.isDirectory(dir) || !Shell.git(dir, "rev-parse", "--git-dir").ok()) {
-                problems.add(name + ": " + p.path + " 不是 git 仓库");
+                problems.add(name + ": not a git repo: " + p.path);
                 continue;
             }
             String want = req.branches.containsKey(name) ? req.branches.get(name) : p.defaultBranch;
             if (want == null) {
-                problems.add(name + ": 需求里没有指定分支，项目也没有设置默认分支");
+                problems.add(name + ": no branch in req and no default branch");
                 continue;
             }
             String cur = Shell.git(dir, "rev-parse", "--abbrev-ref", "HEAD").out;
@@ -60,15 +60,15 @@ final class Switcher {
             current.put(name, cur);
             if (isDirty) dirty.add(name);
             if (cur.equals(want)) {
-                out.println("  " + name + ": " + want + (isDirty ? "（有未提交改动）" : ""));
+                out.println("  " + name + ": " + want + (isDirty ? " (uncommitted changes)" : ""));
                 continue;
             }
             out.println("  " + name + ": " + cur + " -> " + want);
-            if (isDirty) problems.add(name + ": 有未提交改动，不能从 " + cur + " 切到 " + want);
-            else if (!branchExists(dir, want)) problems.add(name + ": 找不到分支 " + want + "（本地和远程都没有，可能需要先 git fetch）");
+            if (isDirty) problems.add(name + ": uncommitted changes, cannot switch " + cur + " -> " + want);
+            else if (!branchExists(dir, want)) problems.add(name + ": branch not found: " + want + " (try git fetch)");
         }
         if (!problems.isEmpty()) {
-            StringBuilder sb = new StringBuilder("检查未通过，没有切换任何项目:");
+            StringBuilder sb = new StringBuilder("aborted, nothing switched:");
             for (String problem : problems) sb.append("\n  - ").append(problem);
             throw new Fail(sb.toString());
         }
@@ -81,21 +81,21 @@ final class Switcher {
             String want = wanted.get(name);
             if (!current.get(name).equals(want)) {
                 Shell.Result r = Shell.git(dir, "checkout", want);
-                if (!r.ok()) throw new Fail(name + ": 切换到 " + want + " 失败，已中止\n" + r.out);
+                if (!r.ok()) throw new Fail(name + ": checkout " + want + " failed\n" + r.out);
             }
             if (name.equals(target)) continue;
 
             String print = dirty.contains(name) ? null : fingerprint(p, dir, prints);
             prints.put(name, print);
             if (!force && print != null && print.equals(built.get(name))) {
-                out.println("==> " + name + ": 自上次构建后没有变化，跳过构建");
+                out.println("==> " + name + ": up to date, skipped");
                 continue;
             }
             out.println("==> " + name + ": " + p.buildCommand());
             built.remove(name);
             saveBuilt(built);
             int code = Shell.run(dir, p.buildCommand());
-            if (code != 0) throw new Fail(name + ": 构建失败（退出码 " + code + "），已中止");
+            if (code != 0) throw new Fail(name + ": build failed (exit " + code + ")");
             if (print != null) {
                 built.put(name, print);
                 saveBuilt(built);
@@ -104,7 +104,7 @@ final class Switcher {
 
         Config.Project t = config.projects.get(target);
         if (!run) {
-            out.println("依赖已就绪，按 --no-run 的要求没有启动 " + target);
+            out.println("dependencies ready, " + target + " not started (--no-run)");
             return 0;
         }
         out.println("==> " + target + ": " + t.runCommand());
@@ -143,7 +143,7 @@ final class Switcher {
                 if (e.getValue() instanceof String) built.put(e.getKey(), (String) e.getValue());
             }
         } catch (Fail e) {
-            out.println("提示: " + file + " 无法解析，已忽略，本次会全部重新构建");
+            out.println("warning: ignoring unreadable " + file + ", rebuilding everything");
         }
         return built;
     }

@@ -55,12 +55,12 @@ final class Config {
                 Map<String, Object> m = object(e.getValue());
                 Project p = new Project();
                 p.path = string(m.get("path"));
-                if (p.path == null) throw new Fail("项目 " + e.getKey() + " 缺少 path");
+                if (p.path == null) throw new Fail("project " + e.getKey() + ": missing path");
                 p.defaultBranch = string(m.get("defaultBranch"));
                 p.build = string(m.get("build"));
                 p.run = string(m.get("run"));
                 Object deps = m.get("deps");
-                if (deps != null && !(deps instanceof List)) throw new Fail("项目 " + e.getKey() + " 的 deps 必须是数组");
+                if (deps != null && !(deps instanceof List)) throw new Fail("project " + e.getKey() + ": deps must be an array");
                 if (deps != null) for (Object d : (List<?>) deps) p.deps.add(string(d));
                 c.projects.put(e.getKey(), p);
             }
@@ -74,7 +74,7 @@ final class Config {
                 c.reqs.put(e.getKey(), r);
             }
         } catch (Fail e) {
-            throw new Fail("配置文件 " + file + " 有问题: " + e.getMessage());
+            throw new Fail(file + ": " + e.getMessage());
         }
         return c;
     }
@@ -114,8 +114,8 @@ final class Config {
     private void visit(String name, Set<String> path, Set<String> done, List<String> out) {
         if (done.contains(name)) return;
         Project p = projects.get(name);
-        if (p == null) throw new Fail("项目 " + name + " 没有配置（用 project set 添加）");
-        if (!path.add(name)) throw new Fail("存在循环依赖: " + String.join(" -> ", path) + " -> " + name);
+        if (p == null) throw new Fail("unknown project: " + name);
+        if (!path.add(name)) throw new Fail("dependency cycle: " + String.join(" -> ", path) + " -> " + name);
         for (String d : p.deps) visit(d, path, done, out);
         path.remove(name);
         done.add(name);
@@ -130,7 +130,7 @@ final class Config {
             if (text.startsWith("\uFEFF")) text = text.substring(1);
             return object(Json.parse(text));
         } catch (IOException e) {
-            throw new Fail("读取 " + file + " 失败: " + e.getMessage());
+            throw new Fail("cannot read: " + e.getMessage());
         }
     }
 
@@ -139,19 +139,19 @@ final class Config {
             Files.createDirectories(file.getParent());
             Files.write(file, Json.write(root).getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
-            throw new Fail("写入 " + file + " 失败: " + e.getMessage());
+            throw new Fail("cannot write " + file + ": " + e.getMessage());
         }
     }
 
     @SuppressWarnings("unchecked")
     static Map<String, Object> object(Object o) {
         if (o == null) return Collections.emptyMap();
-        if (!(o instanceof Map)) throw new Fail("这里应该是 {...} 对象，实际是: " + o);
+        if (!(o instanceof Map)) throw new Fail("expected an object, got: " + o);
         return (Map<String, Object>) o;
     }
 
     private static String string(Object o) {
-        if (o != null && !(o instanceof String)) throw new Fail("这里应该是字符串，实际是: " + o);
+        if (o != null && !(o instanceof String)) throw new Fail("expected a string, got: " + o);
         return (String) o;
     }
 }

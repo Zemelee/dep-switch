@@ -14,23 +14,22 @@ import java.util.Set;
 
 public final class Main {
     private static final String USAGE = String.join("\n",
-            "用法:",
-            "  ds project set <项目> [--path 目录] [--deps 项目1,项目2] [--default-branch 分支]",
-            "                       [--build \"构建命令\"] [--run \"启动命令\"]",
-            "      新增或修改项目。只改写出现的选项；选项值传 \"\" 表示清空。",
-            "      构建命令默认: " + Config.DEFAULT_BUILD,
-            "      启动命令默认: " + Config.DEFAULT_RUN,
-            "  ds project rm <项目>",
-            "  ds req set <需求> [--target 启动项目] [--branch 项目=分支]...",
-            "      新增或修改需求。--branch 可以写多次；\"项目=\" 表示删除该项目的分支设置。",
-            "      需求里没写分支的项目，使用该项目的默认分支。",
-            "  ds req rm <需求>",
+            "Usage:",
+            "  ds project set <name> [--path DIR] [--deps A,B] [--default-branch BRANCH]",
+            "                        [--build \"CMD\"] [--run \"CMD\"]",
+            "      Add or update a project. Only the given options change; \"\" clears one.",
+            "      Default build: " + Config.DEFAULT_BUILD,
+            "      Default run:   " + Config.DEFAULT_RUN,
+            "  ds project rm <name>",
+            "  ds req set <name> [--target PROJECT] [--branch PROJECT=BRANCH]...",
+            "      Add or update a req. \"PROJECT=\" removes that branch.",
+            "      Projects without a branch use their default branch.",
+            "  ds req rm <name>",
             "  ds list",
-            "      查看全部项目和需求。",
-            "  ds use <需求> [--target 启动项目] [--no-run] [--force]",
-            "      按依赖顺序切分支、构建依赖，最后启动目标项目。",
-            "      --no-run  只切分支和构建，不启动",
-            "      --force   忽略“无变化则跳过”的判断，全部重新构建");
+            "  ds use <req> [--target PROJECT] [--no-run] [--force]",
+            "      Switch branches, build dependencies, start the target.",
+            "      --no-run  do not start the target",
+            "      --force   rebuild everything");
 
     private static final Set<String> FLAGS = new HashSet<>(Arrays.asList("--no-run", "--force"));
 
@@ -46,7 +45,7 @@ public final class Main {
         try {
             return dispatch(home, new Args(argv), out);
         } catch (Fail e) {
-            err.println("错误: " + e.getMessage());
+            err.println("error: " + e.getMessage());
             return 1;
         }
     }
@@ -70,7 +69,7 @@ public final class Main {
                 break;
             case "req rm":
                 a.allow();
-                if (config.reqs.remove(a.need(2, "需求名")) == null) throw new Fail("没有这个需求: " + a.pos(2));
+                if (config.reqs.remove(a.need(2, "req name")) == null) throw new Fail("unknown req: " + a.pos(2));
                 break;
             case "list":
                 a.allow();
@@ -79,26 +78,26 @@ public final class Main {
             case "use":
                 a.allow("--target", "--no-run", "--force");
                 return new Switcher(config, home, out)
-                        .use(a.need(1, "需求名"), a.opt("--target"), !a.has("--no-run"), a.has("--force"));
+                        .use(a.need(1, "req name"), a.opt("--target"), !a.has("--no-run"), a.has("--force"));
             default:
-                throw new Fail("不认识的命令: " + String.join(" ", a.pos) + "\n" + USAGE);
+                throw new Fail("unknown command: " + String.join(" ", a.pos) + " (see: ds help)");
         }
         config.save(home);
-        out.println("已保存到 " + Config.file(home));
+        out.println("saved " + Config.file(home));
         return 0;
     }
 
     private static void projectSet(Config config, Args a) {
         a.allow("--path", "--deps", "--default-branch", "--build", "--run");
-        String name = a.need(2, "项目名");
+        String name = a.need(2, "project name");
         Config.Project p = config.projects.get(name);
         if (p == null) {
-            if (blankToNull(a.opt("--path")) == null) throw new Fail("新项目必须用 --path 指定目录");
+            if (blankToNull(a.opt("--path")) == null) throw new Fail("new project needs --path");
             p = new Config.Project();
             config.projects.put(name, p);
         }
         if (a.has("--path")) {
-            if (blankToNull(a.opt("--path")) == null) throw new Fail("--path 不能为空");
+            if (blankToNull(a.opt("--path")) == null) throw new Fail("--path cannot be empty");
             p.path = Paths.get(a.opt("--path")).toAbsolutePath().normalize().toString();
         }
         if (a.has("--deps")) {
@@ -114,8 +113,8 @@ public final class Main {
 
     private static void projectRemove(Config config, Args a) {
         a.allow();
-        String name = a.need(2, "项目名");
-        if (config.projects.remove(name) == null) throw new Fail("没有这个项目: " + name);
+        String name = a.need(2, "project name");
+        if (config.projects.remove(name) == null) throw new Fail("unknown project: " + name);
         for (Config.Project p : config.projects.values()) p.deps.remove(name);
         for (Config.Req r : config.reqs.values()) {
             r.branches.remove(name);
@@ -125,7 +124,7 @@ public final class Main {
 
     private static void reqSet(Config config, Args a) {
         a.allow("--target", "--branch");
-        String name = a.need(2, "需求名");
+        String name = a.need(2, "req name");
         Config.Req r = config.reqs.get(name);
         if (r == null) {
             r = new Config.Req();
@@ -137,7 +136,7 @@ public final class Main {
         }
         for (String pair : a.all("--branch")) {
             int eq = pair.indexOf('=');
-            if (eq <= 0) throw new Fail("--branch 的格式是 项目=分支，实际是: " + pair);
+            if (eq <= 0) throw new Fail("--branch expects PROJECT=BRANCH, got: " + pair);
             String project = pair.substring(0, eq).trim();
             String branch = pair.substring(eq + 1).trim();
             requireProject(config, project);
@@ -147,26 +146,26 @@ public final class Main {
     }
 
     private static void requireProject(Config config, String name) {
-        if (!config.projects.containsKey(name)) throw new Fail("项目 " + name + " 没有配置，请先用 project set 添加");
+        if (!config.projects.containsKey(name)) throw new Fail("unknown project: " + name);
     }
 
     private static void list(Config config, Path home, PrintStream out) {
-        out.println("配置文件: " + Config.file(home));
-        out.println("项目:");
-        if (config.projects.isEmpty()) out.println("  （无）");
+        out.println("config: " + Config.file(home));
+        out.println("projects:");
+        if (config.projects.isEmpty()) out.println("  (none)");
         for (Map.Entry<String, Config.Project> e : config.projects.entrySet()) {
             Config.Project p = e.getValue();
             out.println("  " + e.getKey() + "  " + p.path);
-            out.println("      默认分支: " + (p.defaultBranch != null ? p.defaultBranch : "（未设置）")
-                    + "    依赖: " + (p.deps.isEmpty() ? "（无）" : String.join(", ", p.deps)));
-            if (p.build != null) out.println("      构建命令: " + p.build);
-            if (p.run != null) out.println("      启动命令: " + p.run);
+            out.println("      branch: " + (p.defaultBranch != null ? p.defaultBranch : "-")
+                    + "  deps: " + (p.deps.isEmpty() ? "-" : String.join(", ", p.deps)));
+            if (p.build != null) out.println("      build: " + p.build);
+            if (p.run != null) out.println("      run: " + p.run);
         }
-        out.println("需求:");
-        if (config.reqs.isEmpty()) out.println("  （无）");
+        out.println("reqs:");
+        if (config.reqs.isEmpty()) out.println("  (none)");
         for (Map.Entry<String, Config.Req> e : config.reqs.entrySet()) {
             Config.Req r = e.getValue();
-            out.println("  " + e.getKey() + "  启动: " + (r.target != null ? r.target : "（未设置）"));
+            out.println("  " + e.getKey() + "  target: " + (r.target != null ? r.target : "-"));
             for (Map.Entry<String, String> b : r.branches.entrySet()) {
                 out.println("      " + b.getKey() + " = " + b.getValue());
             }
@@ -189,7 +188,7 @@ public final class Main {
                 } else if (FLAGS.contains(arg)) {
                     opts.put(arg, Collections.<String>emptyList());
                 } else {
-                    if (i + 1 >= argv.length) throw new Fail("选项 " + arg + " 后面缺少值");
+                    if (i + 1 >= argv.length) throw new Fail("option " + arg + " needs a value");
                     List<String> values = opts.get(arg);
                     if (values == null) opts.put(arg, values = new ArrayList<>());
                     values.add(argv[++i]);
@@ -202,7 +201,7 @@ public final class Main {
         }
 
         String need(int index, String what) {
-            if (pos(index) == null) throw new Fail("缺少" + what + "\n" + USAGE);
+            if (pos(index) == null) throw new Fail("missing " + what + " (see: ds help)");
             return pos(index);
         }
 
@@ -222,7 +221,7 @@ public final class Main {
         void allow(String... options) {
             List<String> allowed = Arrays.asList(options);
             for (String option : opts.keySet()) {
-                if (!allowed.contains(option)) throw new Fail("这个命令不支持选项 " + option + "\n" + USAGE);
+                if (!allowed.contains(option)) throw new Fail("unknown option: " + option + " (see: ds help)");
             }
         }
     }
