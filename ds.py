@@ -2,7 +2,6 @@
 """按依赖顺序切分支、构建上游项目，最后启动目标项目。"""
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -22,11 +21,11 @@ FIELDS = """Config fields:
   reqs.<name>.branches           project -> branch for this req""".format(build=DEFAULT_BUILD, run=DEFAULT_RUN)
 
 USAGE = """Usage:
-  ds edit
-      Open config.json in $VISUAL/$EDITOR (notepad on Windows), then validate it.
+  ds config
+      Print the config file path (click it in the VS Code terminal to open).
       Created with an example if missing. Edit projects and reqs by hand.
   ds list
-      Show all projects, reqs, and the config file path.
+      Show all projects, reqs, and the config file path. Reports config errors.
   ds use <req> [--target PROJECT] [--no-run]
       Switch branches, build dependencies, start the target.
       --no-run  do not start the target
@@ -36,31 +35,31 @@ USAGE = """Usage:
 EXAMPLE = """{
     "projects": {
         "ui": {
-            "path": "D:/code/ocp/ocp-clm-web-ui-app",
+            "path": "C:/code/ocp/ocp-clm-web-ui-app",
             "defaultBranch": "master",
             "deps": []
         },
         "common": {
-            "path": "D:/code/ocp/ocp-clm-wb-common-data-model",
+            "path": "C:/code/ocp/ocp-clm-wb-common-data-model",
             "defaultBranch": "main",
             "deps": []
         },
         "ods": {
-            "path": "D:/code/ocp-clm-ods-prc-api",
+            "path": "C:/code/ocp-clm-ods-prc-api",
             "defaultBranch": "master",
             "deps": [
                 "common"
             ]
         },
         "prc": {
-            "path": "D:/code/ocp-clm-web-prc-api",
+            "path": "C:/code/ocp-clm-web-prc-api",
             "defaultBranch": "master",
             "deps": [
                 "ods"
             ]
         },
         "exp": {
-            "path": "D:/code/ocp-clm-web-exp-api",
+            "path": "C:/code/ocp-clm-web-exp-api",
             "defaultBranch": "master",
             "deps": [
                 "prc"
@@ -391,29 +390,13 @@ def show_list(config, home, out):
             say(out, f"      {project} = {branch}")
 
 
-def run_editor(file):
-    """用 $VISUAL / $EDITOR 打开 file，未设置时用 notepad / vi。"""
-    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
-    command = shlex.split(editor) if editor else (["notepad"] if WINDOWS else ["vi"])
-    command.append(str(file))
-    try:
-        return subprocess.run(command).returncode
-    except OSError as e:
-        raise Fail(f"cannot start editor {command[0]!r} (set EDITOR): {e}")
-
-
-def edit(home, out):
+def show_config(home, out):
     file = config_file(home)
     if not file.exists():
         write_file(file, EXAMPLE)
-        say(out, f"created {file} with an example, replace it with your own projects and reqs")
+        say(out, "created an example config, replace it with your own projects and reqs")
         say(out, FIELDS)
-    say(out, f"editing {file}")
-    code = run_editor(file)
-    if code != 0:
-        raise Fail(f"editor exited with code {code}, config not validated")
-    Config.load(home)
-    say(out, f"config OK: {file}")
+    say(out, str(file))
     return 0
 
 
@@ -422,9 +405,9 @@ def dispatch(home, a, out):
     if cmd is None or cmd == "help":
         say(out, USAGE)
         return 0
-    if cmd == "edit":
+    if cmd == "config":
         a.allow()
-        return edit(home, out)
+        return show_config(home, out)
     config = Config.load(home)
     if cmd == "list":
         a.allow()
